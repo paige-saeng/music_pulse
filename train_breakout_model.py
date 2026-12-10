@@ -23,7 +23,7 @@ import numpy as np
 import joblib
 from sklearn.linear_model import LogisticRegression
 from sklearn.impute import SimpleImputer
-from sklearn.metrics import classification_report, roc_auc_score
+from sklearn.metrics import classification_report, roc_auc_score, precision_score, recall_score
 import lightgbm as lgb
 
 FEATURE_COLS = [
@@ -72,6 +72,34 @@ def evaluate(name, y_true, y_pred, y_proba):
         print("ROC-AUC: undefined (test set has only one class present)")
 
 
+METRICS_LOG = "model_metrics.csv"
+
+
+def log_metrics(model_name, y_true, y_pred, y_proba, n_train, n_test, cutoff_date):
+    """Append one row of test-set scores to model_metrics.csv so the
+    model's performance can be tracked week over week."""
+    import csv, os
+    from datetime import date
+    auc = roc_auc_score(y_true, y_proba) if len(set(y_true)) > 1 else ""
+    row = {
+        "run_date": date.today().isoformat(),
+        "model": model_name,
+        "train_rows": n_train,
+        "test_rows": n_test,
+        "test_start_date": cutoff_date.date(),
+        "test_positives": int(y_true.sum()),
+        "roc_auc": round(auc, 4) if auc != "" else "",
+        "precision": round(precision_score(y_true, y_pred, zero_division=0), 4),
+        "recall": round(recall_score(y_true, y_pred, zero_division=0), 4),
+    }
+    new_file = not os.path.exists(METRICS_LOG)
+    with open(METRICS_LOG, "a", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(row))
+        if new_file:
+            w.writeheader()
+        w.writerow(row)
+
+
 def main():
     df = load_labeled_data()
     train, test, cutoff_date = split_by_date(df)
@@ -98,6 +126,7 @@ def main():
     logreg_pred = logreg.predict(X_test_imputed)
     logreg_proba = logreg.predict_proba(X_test_imputed)[:, 1]
     evaluate("Logistic Regression (baseline, median-imputed)", y_test, logreg_pred, logreg_proba)
+    log_metrics("logistic_regression", y_test, logreg_pred, logreg_proba, len(train), len(test), cutoff_date)
 
     # --- Real model: LightGBM (native NaN handling, no imputation) ---
     lgbm = lgb.LGBMClassifier(random_state=42, verbose=-1)
@@ -105,6 +134,7 @@ def main():
     lgbm_pred = lgbm.predict(X_test)
     lgbm_proba = lgbm.predict_proba(X_test)[:, 1]
     evaluate("LightGBM (native NaN handling)", y_test, lgbm_pred, lgbm_proba)
+    log_metrics("lightgbm", y_test, lgbm_pred, lgbm_proba, len(train), len(test), cutoff_date)
 
     # --- Feature importance ---
     print("\n=== LightGBM feature importance ===")

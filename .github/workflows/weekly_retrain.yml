@@ -1,0 +1,77 @@
+name: Weekly model retrain (needs approval)
+
+on:
+  schedule:
+    - cron: "30 14 * * 0"   # Sundays 14:30 UTC, after the daily data update has run
+  workflow_dispatch:         # run manually from the Actions tab
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: music-pulse-retrain
+  cancel-in-progress: false
+
+jobs:
+  retrain:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Build features
+        id: features
+        run: python breakout_features.py
+
+      - name: Train candidate model
+        id: train
+        run: python train_breakout_model.py
+
+      - name: Open a pull request with the candidate model
+        if: success()
+        run: |
+          set -e
+          git config user.name "music-pulse-bot"
+          git config user.email "music-pulse-bot@users.noreply.github.com"
+          BRANCH="retrain-$(date -u +%Y%m%d)"
+          git checkout -B "$BRANCH"
+          git add breakout_model.joblib model_metrics.csv
+          if git diff --cached --quiet; then
+            echo "No model change to propose."
+            exit 0
+          fi
+          git commit -m "Candidate breakout model $(date -u +%F)"
+          git push -f origin "$BRANCH"
+          {
+            echo "Weekly retrain candidate. **Merging this pull request puts the new model live.**"
+            echo
+            echo "Latest rows of model_metrics.csv (test set = newest 25% of dates):"
+            echo
+            echo '```'
+            head -1 model_metrics.csv
+            tail -2 model_metrics.csv
+            echo '```'
+            echo
+            echo "Review the AUC against recent weeks before merging. Close this PR to reject the model."
+          } > pr_body.md
+          gh pr create --base main --head "$BRANCH" \
+            --title "Candidate breakout model $(date -u +%F)" \
+            --body-file pr_body.md || echo "PR already exists for this branch."
+
+      - name: Report a failed retrain
+        if: failure()
+        run: |
+          gh issue create \
+            --title "Weekly retrain failed $(date -u +%F)" \
+            --body "The weekly retrain workflow failed. See the run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
