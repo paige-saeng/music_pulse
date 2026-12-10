@@ -1,6 +1,6 @@
 # 🎵 Music Pulse: Trending-Music Analytics Pipeline & Dashboard
 
-A daily pipeline that pulls Last.fm's trending charts, groups songs into data-driven genre clusters from listener tags, and predicts which tracks outside the top 20 are likely to break into it within five days. It runs automatically on GitHub Actions, stores a growing history in SQLite, and is served as a live Streamlit dashboard. The dataset grows daily, and the model retrains weekly as it does.
+A daily pipeline that pulls Last.fm's trending charts, groups songs into data-driven genre clusters from listener tags, and predicts which tracks outside the top 20 are likely to break into it within five days. It runs automatically on GitHub Actions, stores a growing history in SQLite, and is served as a live Streamlit dashboard. The dataset grows daily; model updates are proposed by an automated retrain and only go live after a human approves them.
 
 **Stack:** Python · SQLite · pandas · scikit-learn · LightGBM · Streamlit · Altair · GitHub Actions
 
@@ -56,7 +56,7 @@ This section shows how the project actually evolved, including what didn't work.
 - **Last.fm's community, not all listeners.** Charts are built from scrobbles by Last.fm users, a smaller group that skews toward music enthusiasts and alternative genres. The rankings are not Spotify's or Apple Music's charts, so results describe Last.fm trends rather than mainstream streaming.
 - **Small data.** ~300 usable training rows, 12 test positives. The model is likely overconfident, especially for tracks with short chart histories (a track with 8 days on chart and falling can still score high).
 - **Rank features only.** The model sees rank movement, not tags or cluster membership yet. Adding genre cluster as a feature is the obvious next step.
-- **Simple retraining.** The model is retrained every Sunday by the same workflow. There is no performance tracking over time yet, so I can't yet show whether retraining helps.
+- **Retraining needs a person to judge it.** Each retrain logs its test-set scores to `model_metrics.csv` and opens a pull request, but nothing interprets those numbers automatically. With ~12 test positives, a drop in AUC may be noise, and deciding that is left to whoever reviews the PR.
 - **Daily, not real-time.** The dashboard reads the SQLite database, so it updates once a day when the scheduled job commits new data.
 - **Vocabulary noise.** The 2+ tracks filter isn't perfect; a noisy tag can occasionally slip into the vocabulary.
 
@@ -85,7 +85,8 @@ streamlit run dashboard.py       # open the dashboard
 
 ## Deployment
 
-- **Collection:** `.github/workflows/daily_ingest.yml` runs every morning, executes `ingest.py`, retrains the model on Sundays, and commits the updated `music_pulse.db` and `breakout_model.joblib` back to the repo. The Last.fm key is stored as the GitHub secret `LASTFM_API_KEY`.
+- **Collection:** `.github/workflows/daily_ingest.yml` runs every morning, executes `ingest.py`, and commits the updated `music_pulse.db` back to the repo. It does not retrain the model. The Last.fm key is stored as the GitHub secret `LASTFM_API_KEY`.
+- **Model updates (automated monitoring with human approval):** `.github/workflows/weekly_retrain.yml` is run by hand from the Actions tab. It rebuilds features, trains a candidate model, appends its test-set scores to `model_metrics.csv`, and opens a pull request showing the latest metrics. **Merging the PR puts the new model live; closing it rejects the model.** If the retrain fails, the workflow opens an issue linking to the failed run. The workflow reports numbers but makes no judgment about them; a person does that.
 - **Hosting:** the dashboard is deployed on Streamlit Community Cloud from this repo and redeploys whenever the workflow commits new data.
 
 ## Files
@@ -104,6 +105,7 @@ streamlit run dashboard.py       # open the dashboard
 ## Next steps
 
 - Add genre cluster and tag features to the breakout model
-- Track model performance over time across the weekly retrains
+- Chart `model_metrics.csv` across retrains to show whether retraining helps
+- Add an automated reviewer that reads the metrics and the retrain PR and comments with its own judgment (for example, "this drop looks like noise: only 3 breakouts in the test set"). Not built yet.
 - Host the dashboard (needs a sample or hosted database, since `music_pulse.db` is gitignored)
 - Revisit the model once there are several months of data
