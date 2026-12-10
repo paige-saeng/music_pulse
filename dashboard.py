@@ -229,6 +229,24 @@ if stats["total_days"] == 0:
     st.stop()
 
 available_dates = dd.get_available_dates()
+
+# Notice about data freshness (collection is paused if the newest date is old)
+try:
+    from datetime import date as _date, datetime as _dt
+    from zoneinfo import ZoneInfo as _ZI
+    _latest = str(available_dates[0])[:10]
+    _age = (_dt.now(_ZI("America/Los_Angeles")).date() - _date.fromisoformat(_latest)).days
+    if _age > 2:
+        st.warning(
+            f"Data collection is paused: the latest data is from {_latest}. "
+            "Last.fm now requires a Pro subscription for API access, so the daily update "
+            "can no longer pull new charts. Everything below reflects data through that date."
+        )
+    else:
+        st.caption(f"Latest data: {_latest}")
+except Exception:
+    pass
+
 selected_date = st.selectbox("Date", available_dates, index=0)
 
 # ---------------------------------------------------------------------------
